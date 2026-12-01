@@ -638,12 +638,12 @@
         .cli-viewer-area .CodeMirror {
             height: 100% !important;
         }
-        /* ビートジャンプ：◆行の左の⇄（タップでサブのブレストをそのビートへ合わせる） */
-        .cli-viewer-area .CodeMirror-gutters { background: transparent; border-right: none; }
-        .cli-beat-gutter { width: 1.7em; }
+        /* ビートジャンプ：◆行の行頭に埋め込んだ⇄（タップでサブのブレストをそのビートへ合わせる） */
         .cli-beat-marker {
+            display: inline-block; min-width: 1.3em; margin-right: 0.2em;
             color: #4fd1c5; text-align: center; cursor: pointer;
-            opacity: 0.75; user-select: none; -webkit-user-select: none;
+            opacity: 0.8; user-select: none; -webkit-user-select: none;
+            border-radius: 4px; background: rgba(79, 209, 197, 0.12);
         }
         .cli-beat-marker:hover { opacity: 1; }
         /* 合わせた見出しを一瞬光らせる */

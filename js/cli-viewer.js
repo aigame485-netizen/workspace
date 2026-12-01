@@ -150,7 +150,7 @@ async function initCliViewer() {
         // 本文が変わったら整形表示も追従させる（setValueによる差し替えも拾える）
         cliEditorInstance.on('changes', cliSchedulePreviewRender);
 
-        // ◆行の⇄でサブのブレストをそのビートへ合わせる
+        // ◆行頭の⇄でサブのブレストをそのビートへ合わせる
         cliInitBeatJump();
 
         // 整形表示のON/OFFを復元
@@ -3810,25 +3810,21 @@ function cliInitPanelWidth() {
 // =========================================
 // ビートジャンプ（メインの◆行 → サブのブレスト見出しへ）
 // =========================================
-// メイン原文の ◆ 行の左に ⇄ を出し、タップするとサブ1・サブ2を同名の見出しまでスクロールさせる。
+// メイン原文の ◆ 行の行頭に ⇄ を埋め込み、タップするとサブ1・サブ2を同名の見出しまでスクロールさせる。
+// ガター（左の余白列）だと全行の表示幅が削られるので、◆行だけを1文字ずらすブックマークウィジェットにしている。
 // ブレスト側の見出しは `## ◆ビート名` で固定する運用（31／41番の指示書）。古い書式も多少の揺れは吸収する。
 // 非表示のサブ（隠れているタブ・全画面サブ）は位置を測れないので、合わせ先を覚えておき、表示した時に合わせる。
 
-const CLI_BEAT_GUTTER = 'cli-beat-gutter';
-let cliBeatGutterTimer = null;
+let cliBeatMarkTimer = null;
+let cliBeatMarks = [];      // 付けたブックマーク（付け直す時に全部外す）
 let cliBeatTarget = null;   // { name, gen } 最後に⇄を押したビート
 let cliBeatGen = 0;         // 押すたびに増える。各表示先は適用済みの世代を dataset.beatGen に持つ
 
 /** エディタへの組み込み（initCliViewer から1回だけ呼ぶ） */
 function cliInitBeatJump() {
     if (!cliEditorInstance) return;
-    cliEditorInstance.on('changes', cliScheduleBeatGutter);
-    cliEditorInstance.on('gutterClick', (cm, line, gutter) => {
-        if (gutter !== CLI_BEAT_GUTTER) return;
-        const name = cliBeatNameFromLine(cm.getLine(line) || '');
-        if (name) cliJumpToBeat(name);
-    });
-    cliUpdateBeatGutter();
+    cliEditorInstance.on('changes', cliScheduleBeatMarks);
+    cliUpdateBeatMarks();
 }
 
 /** 行からビート名を取り出す（`<!-- ◆名: … -->` / `◆名` 形式）。◆行でなければ null */
@@ -3837,32 +3833,57 @@ function cliBeatNameFromLine(text) {
     return m && m[1] ? m[1] : null;
 }
 
-function cliScheduleBeatGutter() {
-    if (cliBeatGutterTimer) clearTimeout(cliBeatGutterTimer);
-    cliBeatGutterTimer = setTimeout(() => { cliBeatGutterTimer = null; cliUpdateBeatGutter(); }, 300);
+function cliScheduleBeatMarks() {
+    if (cliBeatMarkTimer) clearTimeout(cliBeatMarkTimer);
+    cliBeatMarkTimer = setTimeout(() => { cliBeatMarkTimer = null; cliUpdateBeatMarks(); }, 300);
 }
 
-/** ◆行に⇄マークを付け直す。◆行が無いファイルではガター自体を消して本文幅を返す */
-function cliUpdateBeatGutter() {
+/**
+ * ⇄ボタンを1つ作る。押した時点の行をブックマークから引くので、編集で行がずれても正しいビートに飛ぶ。
+ * CodeMirrorはウィジェット上の操作を無視する（cm-ignore-events）ので、タップは自前で拾う。
+ * タッチは touchend で拾って preventDefault し、カーソル移動・キーボード表示・後追いのclickを起こさない
+ */
+function cliCreateBeatButton(getLine) {
+    const btn = document.createElement('span');
+    btn.className = 'cli-beat-marker';
+    btn.textContent = '⇄';
+    btn.title = 'サブのブレストをこのビートに合わせる';
+    btn.contentEditable = 'false';
+
+    const fire = () => {
+        const line = getLine();
+        if (line == null) return;
+        const name = cliBeatNameFromLine(cliEditorInstance.getLine(line) || '');
+        if (name) cliJumpToBeat(name);
+    };
+    let tx = 0, ty = 0;
+    btn.addEventListener('touchstart', e => {
+        const t = e.touches[0]; tx = t.clientX; ty = t.clientY;
+    }, { passive: true });
+    btn.addEventListener('touchend', e => {
+        const t = e.changedTouches[0];
+        if (Math.abs(t.clientX - tx) > 10 || Math.abs(t.clientY - ty) > 10) return; // スクロールだった
+        e.preventDefault();
+        fire();
+    });
+    btn.addEventListener('mousedown', e => e.preventDefault()); // PCでエディタのフォーカスを奪わない
+    btn.addEventListener('click', e => { e.preventDefault(); fire(); });
+    return btn;
+}
+
+/** ◆行の行頭に⇄を付け直す */
+function cliUpdateBeatMarks() {
     const cm = cliEditorInstance;
     if (!cm) return;
-    const lines = [];
-    cm.eachLine(h => { if (cliBeatNameFromLine(h.text)) lines.push(cm.getLineNumber(h)); });
-
-    const hasGutter = (cm.getOption('gutters') || []).includes(CLI_BEAT_GUTTER);
-    if (!lines.length) {
-        if (hasGutter) cm.setOption('gutters', []);
-        return;
-    }
     cm.operation(() => {
-        if (!hasGutter) cm.setOption('gutters', [CLI_BEAT_GUTTER]);
-        cm.clearGutter(CLI_BEAT_GUTTER);
-        lines.forEach(n => {
-            const mark = document.createElement('div');
-            mark.className = 'cli-beat-marker';
-            mark.textContent = '⇄';
-            mark.title = 'サブのブレストをこのビートに合わせる';
-            cm.setGutterMarker(n, CLI_BEAT_GUTTER, mark);
+        cliBeatMarks.forEach(m => m.clear());
+        cliBeatMarks = [];
+        cm.eachLine(h => {
+            if (!cliBeatNameFromLine(h.text)) return;
+            let bm = null;
+            const btn = cliCreateBeatButton(() => { const p = bm && bm.find(); return p ? p.line : null; });
+            bm = cm.setBookmark({ line: cm.getLineNumber(h), ch: 0 }, { widget: btn, insertLeft: true });
+            cliBeatMarks.push(bm);
         });
     });
 }
