@@ -638,6 +638,20 @@
         .cli-viewer-area .CodeMirror {
             height: 100% !important;
         }
+        /* ビートジャンプ：◆行の左の⇄（タップでサブのブレストをそのビートへ合わせる） */
+        .cli-viewer-area .CodeMirror-gutters { background: transparent; border-right: none; }
+        .cli-beat-gutter { width: 1.7em; }
+        .cli-beat-marker {
+            color: #4fd1c5; text-align: center; cursor: pointer;
+            opacity: 0.75; user-select: none; -webkit-user-select: none;
+        }
+        .cli-beat-marker:hover { opacity: 1; }
+        /* 合わせた見出しを一瞬光らせる */
+        .cli-preview .cli-beat-hit { animation: cli-beat-hit 1.4s ease-out; }
+        @keyframes cli-beat-hit {
+            0%   { background-color: rgba(79, 209, 197, 0.35); }
+            100% { background-color: transparent; }
+        }
 
         /* =========================================
            マークダウン整形表示

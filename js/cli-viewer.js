@@ -150,6 +150,9 @@ async function initCliViewer() {
         // 本文が変わったら整形表示も追従させる（setValueによる差し替えも拾える）
         cliEditorInstance.on('changes', cliSchedulePreviewRender);
 
+        // ◆行の⇄でサブのブレストをそのビートへ合わせる
+        cliInitBeatJump();
+
         // 整形表示のON/OFFを復元
         try {
             cliPreviewMode = (localStorage.getItem('cli_preview_mode') === '1');
@@ -1116,6 +1119,8 @@ function toggleCliMemoExpand() {
     if (cliMemoExpanded) {
         body.classList.remove('collapsed');
         btn.textContent = '▲';
+        // 畳んでいる間に⇄を押していたら、開いた時に下パネルのサブを合わせる
+        cliApplyPendingBeat(cliDockSlot());
     } else {
         body.classList.add('collapsed');
         btn.textContent = '▼';
@@ -2860,6 +2865,7 @@ function cliSwitchPane(pane) {
             // 表示済みのサブは、前に見た後でメイン本文が進んでいる可能性があるので塗り直す
             // （メイン編集中はサブが隠れているので、戻ってきたこの瞬間に追いつかせる）
             cliApplyUsedSerifu(pane);
+            cliApplyPendingBeat(pane);
         }
     }
 
@@ -3084,7 +3090,11 @@ function cliRenderSub(slot, text) {
         // 文字サイズはメインの設定に追従させる（サブ側に調整UIは置かない）
         v.el.style.fontSize = cliFontSize + 'px';
         v.el.scrollTop = 0;
+        delete v.el.dataset.beatGen; // 中身が変わったので、⇄の合わせ先を当て直せるようにする
     });
+
+    // ⇄で合わせ先が決まっていれば、表示中の表示先はすぐ合わせる
+    cliApplyPendingBeat(slot);
 
     // メインで採用済みのセリフを塗る（重複採用よけ）
     if (!imageObj) cliApplyUsedSerifu(slot);
@@ -3583,6 +3593,7 @@ function cliShowDock(slot) {
         cliLoadSub(slot, path, { allowServer: false, keepPane: true });
     } else if (cliSubLoaded[slot]) {
         cliApplyUsedSerifu(slot);
+        cliApplyPendingBeat(slot);
     }
 }
 
@@ -3794,4 +3805,136 @@ function cliInitPanelWidth() {
             viewer.style.setProperty('--cli-panel-w', Math.round(w) + 'px');
         }
     });
+}
+
+// =========================================
+// ビートジャンプ（メインの◆行 → サブのブレスト見出しへ）
+// =========================================
+// メイン原文の ◆ 行の左に ⇄ を出し、タップするとサブ1・サブ2を同名の見出しまでスクロールさせる。
+// ブレスト側の見出しは `## ◆ビート名` で固定する運用（31／41番の指示書）。古い書式も多少の揺れは吸収する。
+// 非表示のサブ（隠れているタブ・全画面サブ）は位置を測れないので、合わせ先を覚えておき、表示した時に合わせる。
+
+const CLI_BEAT_GUTTER = 'cli-beat-gutter';
+let cliBeatGutterTimer = null;
+let cliBeatTarget = null;   // { name, gen } 最後に⇄を押したビート
+let cliBeatGen = 0;         // 押すたびに増える。各表示先は適用済みの世代を dataset.beatGen に持つ
+
+/** エディタへの組み込み（initCliViewer から1回だけ呼ぶ） */
+function cliInitBeatJump() {
+    if (!cliEditorInstance) return;
+    cliEditorInstance.on('changes', cliScheduleBeatGutter);
+    cliEditorInstance.on('gutterClick', (cm, line, gutter) => {
+        if (gutter !== CLI_BEAT_GUTTER) return;
+        const name = cliBeatNameFromLine(cm.getLine(line) || '');
+        if (name) cliJumpToBeat(name);
+    });
+    cliUpdateBeatGutter();
+}
+
+/** 行からビート名を取り出す（`<!-- ◆名: … -->` / `◆名` 形式）。◆行でなければ null */
+function cliBeatNameFromLine(text) {
+    const m = text.match(/^\s*(?:<!--\s*)?◆\s*(.+?)\s*(?:[:：]|-->|$)/);
+    return m && m[1] ? m[1] : null;
+}
+
+function cliScheduleBeatGutter() {
+    if (cliBeatGutterTimer) clearTimeout(cliBeatGutterTimer);
+    cliBeatGutterTimer = setTimeout(() => { cliBeatGutterTimer = null; cliUpdateBeatGutter(); }, 300);
+}
+
+/** ◆行に⇄マークを付け直す。◆行が無いファイルではガター自体を消して本文幅を返す */
+function cliUpdateBeatGutter() {
+    const cm = cliEditorInstance;
+    if (!cm) return;
+    const lines = [];
+    cm.eachLine(h => { if (cliBeatNameFromLine(h.text)) lines.push(cm.getLineNumber(h)); });
+
+    const hasGutter = (cm.getOption('gutters') || []).includes(CLI_BEAT_GUTTER);
+    if (!lines.length) {
+        if (hasGutter) cm.setOption('gutters', []);
+        return;
+    }
+    cm.operation(() => {
+        if (!hasGutter) cm.setOption('gutters', [CLI_BEAT_GUTTER]);
+        cm.clearGutter(CLI_BEAT_GUTTER);
+        lines.forEach(n => {
+            const mark = document.createElement('div');
+            mark.className = 'cli-beat-marker';
+            mark.textContent = '⇄';
+            mark.title = 'サブのブレストをこのビートに合わせる';
+            cm.setGutterMarker(n, CLI_BEAT_GUTTER, mark);
+        });
+    });
+}
+
+/** 見出し照合用の正規化（番号・◆・コロン以降・末尾の括弧書き・空白を落とし、括弧を半角にそろえる） */
+function cliNormBeat(s) {
+    return String(s)
+        .replace(/（/g, '(').replace(/）/g, ')')
+        .replace(/^\s*[0-9０-９A-Za-zＡ-Ｚ]{1,3}(?:-[0-9]+)?[.．、)]\s*/, '')
+        .replace(/◆/g, '')
+        .split(/[:：]/)[0]
+        .replace(/\([^)]*\)\s*$/, '')
+        .replace(/[\s　]/g, '');
+}
+
+/** 表示先の中から、ビート名に合う見出しを探す（完全一致 → 部分一致の順） */
+function cliFindBeatHeading(root, name) {
+    const key = cliNormBeat(name);
+    if (!root || !key) return null;
+    const heads = Array.from(root.querySelectorAll('h2, h3, h4'));
+    const norm = heads.map(h => cliNormBeat(h.textContent));
+    let i = norm.indexOf(key);
+    if (i < 0 && key.length >= 2) i = norm.findIndex(n => n.length >= 2 && (n.includes(key) || key.includes(n)));
+    return i >= 0 ? heads[i] : null;
+}
+
+function cliIsViewVisible(el) {
+    return !!(el && el.offsetParent !== null && el.clientHeight > 0);
+}
+
+/** 表示中の1か所を合わせる。合わせたら true */
+function cliScrollViewToBeat(el) {
+    if (!cliBeatTarget || !cliIsViewVisible(el)) return false;
+    if (el.dataset.beatGen === String(cliBeatTarget.gen)) return false;
+    el.dataset.beatGen = String(cliBeatTarget.gen);
+    const h = cliFindBeatHeading(el, cliBeatTarget.name);
+    if (!h) return false;
+    el.scrollTop += h.getBoundingClientRect().top - el.getBoundingClientRect().top - 4;
+    h.classList.remove('cli-beat-hit');
+    void h.offsetWidth; // アニメーションを毎回やり直すため
+    h.classList.add('cli-beat-hit');
+    return true;
+}
+
+/** そのサブの表示中の表示先に、未適用の合わせ先があれば適用する（タブ表示・描画時に呼ぶ） */
+function cliApplyPendingBeat(slot) {
+    if (!slot || !cliBeatTarget) return;
+    cliSubViews(slot).forEach(v => cliScrollViewToBeat(v.el));
+}
+
+/** ⇄を押した時の本体 */
+function cliJumpToBeat(name) {
+    cliBeatGen++;
+    cliBeatTarget = { name, gen: cliBeatGen };
+
+    const report = [];
+    [1, 2].forEach(slot => {
+        if (!cliSubPaths[slot]) return;
+        if (!cliSubLoaded[slot]) {
+            report.push('サブ' + slot + ' 開いた時に合わせます');
+            return;
+        }
+        const views = cliSubViews(slot);
+        const found = views.some(v => cliFindBeatHeading(v.el, name));
+        report.push('サブ' + slot + (found ? ' ✓' : ' 見出しなし'));
+        if (found) views.forEach(v => cliScrollViewToBeat(v.el));
+    });
+
+    if (!report.length) {
+        cliOnStatus('⇄ サブにブレストが開かれていません', false, true);
+        return;
+    }
+    const miss = report.some(r => r.includes('見出しなし'));
+    cliOnStatus('⇄ ' + name + '：' + report.join('／'), !miss, miss);
 }
