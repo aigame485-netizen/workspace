@@ -3871,21 +3871,43 @@ function cliCreateBeatButton(getLine) {
     return btn;
 }
 
-/** ◆行の行頭に⇄を付け直す */
+/**
+ * ◆行の行頭の⇄を本文に合わせる。
+ * CodeMirror は描き直すとカーソルを確定前の位置へ戻すので、日本語変換中に描き直すと
+ * 「はさんだ→あさんだｈ」のように入力が崩れる。そのため
+ *  ・変わっていない◆行のボタンには触らない（ブックマークは行の移動に自動で追従する）
+ *  ・変換中は後回しにする
+ * の2点で、セリフ行の入力中に描き直しが起きないようにしている
+ */
 function cliUpdateBeatMarks() {
     const cm = cliEditorInstance;
     if (!cm) return;
+    const input = cm.display && cm.display.input;
+    if (input && input.composing) { cliScheduleBeatMarks(); return; }
+
+    const want = new Set();
+    cm.eachLine(h => { if (cliBeatNameFromLine(h.text)) want.add(cm.getLineNumber(h)); });
+
+    // 今あるボタンのうち、まだ◆行の行頭にあるものは残す
+    const keep = [], drop = [], have = new Set();
+    cliBeatMarks.forEach(bm => {
+        const p = bm.find();
+        if (p && p.ch === 0 && want.has(p.line) && !have.has(p.line)) { keep.push(bm); have.add(p.line); }
+        else drop.push(bm);
+    });
+    const add = [...want].filter(n => !have.has(n));
+    if (!drop.length && !add.length) return; // 変化なし＝描き直さない
+
     cm.operation(() => {
-        cliBeatMarks.forEach(m => m.clear());
-        cliBeatMarks = [];
-        cm.eachLine(h => {
-            if (!cliBeatNameFromLine(h.text)) return;
+        drop.forEach(bm => bm.clear());
+        add.forEach(n => {
             let bm = null;
             const btn = cliCreateBeatButton(() => { const p = bm && bm.find(); return p ? p.line : null; });
-            bm = cm.setBookmark({ line: cm.getLineNumber(h), ch: 0 }, { widget: btn, insertLeft: true });
-            cliBeatMarks.push(bm);
+            bm = cm.setBookmark({ line: n, ch: 0 }, { widget: btn, insertLeft: true });
+            keep.push(bm);
         });
     });
+    cliBeatMarks = keep;
 }
 
 /** 見出し照合用の正規化（番号・◆・コロン以降・末尾の括弧書き・空白を落とし、括弧を半角にそろえる） */
