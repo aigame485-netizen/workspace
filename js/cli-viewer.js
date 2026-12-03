@@ -3854,7 +3854,9 @@ function cliCreateBeatButton(getLine) {
         const line = getLine();
         if (line == null) return;
         const name = cliBeatNameFromLine(cliEditorInstance.getLine(line) || '');
-        if (name) cliJumpToBeat(name);
+        if (!name) return;
+        cliLockMainScroll();
+        cliJumpToBeat(name);
     };
     let tx = 0, ty = 0;
     btn.addEventListener('touchstart', e => {
@@ -3869,6 +3871,56 @@ function cliCreateBeatButton(getLine) {
     btn.addEventListener('mousedown', e => e.preventDefault()); // PCでエディタのフォーカスを奪わない
     btn.addEventListener('click', e => { e.preventDefault(); fire(); });
     return btn;
+}
+
+let cliBeatScrollRelease = null; // 固定中なら解除関数が入る
+
+/**
+ * ⇄を押した直後だけ、メインのスクロール位置を固定する。
+ * contenteditable 方式の CodeMirror は、描き直しのたびに画面上の選択位置をカーソルへ合わせ直し、
+ * その時ブラウザがカーソル位置までスクロールする（未タップならカーソルは1行目＝一番上へ飛ぶ）。
+ * 何が描き直しを起こしても効くよう、押した時点の位置を覚えておき、ずれたら戻す。
+ * 自分でスクロールし始めたら（ホイール・タッチ）すぐ解除する
+ */
+function cliLockMainScroll(ms = 600) {
+    const cm = cliEditorInstance;
+    if (!cm) return;
+    if (cliBeatScrollRelease) cliBeatScrollRelease();
+
+    // メインのスクロール枠と、それを囲むスクロールできる枠をすべて控える
+    const saved = [];
+    for (let el = cm.getScrollerElement(); el; el = el.parentElement) {
+        if (el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth) {
+            saved.push({ el, top: el.scrollTop, left: el.scrollLeft });
+        }
+    }
+    const root = document.scrollingElement;
+    if (root && !saved.some(s => s.el === root)) {
+        saved.push({ el: root, top: root.scrollTop, left: root.scrollLeft });
+    }
+
+    const restore = (e) => {
+        const s = saved.find(x => x.el === e.currentTarget || (e.currentTarget === document && x.el === root));
+        if (!s) return;
+        if (s.el.scrollTop !== s.top) s.el.scrollTop = s.top;
+        if (s.el.scrollLeft !== s.left) s.el.scrollLeft = s.left;
+    };
+    const targets = saved.map(s => (s.el === root ? document : s.el));
+    const scroller = cm.getScrollerElement();
+
+    let timer = null;
+    const release = () => {
+        clearTimeout(timer);
+        targets.forEach(t => t.removeEventListener('scroll', restore));
+        scroller.removeEventListener('wheel', release);
+        scroller.removeEventListener('touchstart', release);
+        if (cliBeatScrollRelease === release) cliBeatScrollRelease = null;
+    };
+    targets.forEach(t => t.addEventListener('scroll', restore, { passive: true }));
+    scroller.addEventListener('wheel', release, { passive: true });
+    scroller.addEventListener('touchstart', release, { passive: true });
+    timer = setTimeout(release, ms);
+    cliBeatScrollRelease = release;
 }
 
 /**
