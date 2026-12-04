@@ -1644,17 +1644,58 @@ function cliInsertCurrentPath() {
 
 const CLI_TEMPLATE_KEY = 'cli_instruction_templates';
 
+// テンプレ1件の形：{ id, name, body }
+// 旧形式（本文の文字列だけ）は読み込み時に変換する。
+
 // 既定テンプレ（初回のみ投入）
 const CLI_DEFAULT_TEMPLATES = [
-    '上記ファイルを読んで、内容を把握してください。',
-    '以下の指示に従って修正してください：\n・',
-    '誤字脱字・表現の不自然な箇所をチェックして、修正案を出してください。'
+    { id: 'd1', name: 'ファイル把握', body: '上記ファイルを読んで、内容を把握してください。' },
+    { id: 'd2', name: '修正指示', body: '以下の指示に従って修正してください：\n・' },
+    { id: 'd3', name: '誤字脱字チェック', body: '誤字脱字・表現の不自然な箇所をチェックして、修正案を出してください。' }
 ];
 
 // 同期状態の表示用（'idle' / 'syncing' / 'ok' / 'offline' / 'local'）
 let cliTplSyncState = 'idle';
-// 追加・削除の多重実行を防ぐ
+// 変更操作の多重実行を防ぐ
 let cliTplBusy = false;
+// 編集中のテンプレ（null＝一覧表示中、'new'＝新規作成中、それ以外＝テンプレのid）
+let cliTplEditId = null;
+// 編集開始時の内容（キャンセル時に未保存の変更があるか判定する）
+let cliTplEditOrig = { name: '', body: '' };
+
+// 文字列から短いハッシュを作る（旧形式テンプレのid用）
+function cliTplHash(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(36);
+}
+
+// 旧形式（文字列）を {id, name, body} に揃える。
+// 旧形式のidは本文から作るので、どの端末で変換しても同じidになる
+function cliTplNormalize(arr) {
+    if (!Array.isArray(arr)) return [];
+    const seen = new Set();
+    return arr.filter(x => x != null).map(x => {
+        const t = (typeof x === 'string')
+            ? { id: '', name: '', body: x }
+            : { id: x.id || '', name: String(x.name || ''), body: String(x.body || '') };
+        if (!t.id) {
+            const base = 'm' + cliTplHash(t.body);
+            let id = base, n = 1;
+            while (seen.has(id)) id = base + '_' + (n++);
+            t.id = id;
+        }
+        seen.add(t.id);
+        return t;
+    });
+}
+
+function cliTplNewId() {
+    return 't' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+}
 
 function cliGetTemplates() {
     try {
@@ -1662,10 +1703,9 @@ function cliGetTemplates() {
         if (raw === null) {
             // 初回：既定テンプレを保存して返す
             localStorage.setItem(CLI_TEMPLATE_KEY, JSON.stringify(CLI_DEFAULT_TEMPLATES));
-            return [...CLI_DEFAULT_TEMPLATES];
+            return CLI_DEFAULT_TEMPLATES.map(t => ({ ...t }));
         }
-        const arr = JSON.parse(raw);
-        return Array.isArray(arr) ? arr : [];
+        return cliTplNormalize(JSON.parse(raw));
     } catch (e) {
         return [];
     }
@@ -1707,7 +1747,7 @@ async function cliTplCloudGet(cfg) {
     }
     const arr = JSON.parse(text);
     if (!Array.isArray(arr)) throw new Error('テンプレの形式が不正です');
-    return arr;
+    return cliTplNormalize(arr);
 }
 
 // クラウドへ保存する（暗号キーがあれば暗号化。他のファイルと同じ扱い）
@@ -1745,7 +1785,7 @@ async function cliSyncTemplatesFromCloud() {
     cliRenderTemplates();
 }
 
-// 追加・削除の共通処理。クラウドの最新を取ってから変更を当てて書き戻す
+// 変更操作の共通処理。クラウドの最新を取ってから変更を当てて書き戻す
 // （スマホとPCで交互に編集しても、相手の変更を消さないため）
 async function cliMutateTemplates(mutate) {
     if (cliTplBusy) return false;
@@ -1796,7 +1836,9 @@ function cliToggleTemplatePopup() {
     const popup = document.getElementById('cli-template-popup');
     if (!popup) return;
     const willShow = (popup.style.display === 'none' || popup.style.display === '');
+    if (!willShow && !cliTplConfirmDiscard()) return;
     popup.style.display = willShow ? 'flex' : 'none';
+    cliTplEditId = null; // 開閉のたびに一覧表示へ戻す
     if (willShow) {
         cliRenderTemplates();
         cliSyncTemplatesFromCloud();
@@ -1818,86 +1860,210 @@ function cliRenderTemplateSyncState() {
     el.dataset.state = cliTplSyncState;
 }
 
-// テンプレ一覧の描画
+// 一覧に出す2行（見出し・本文の抜粋）を作る。名前が空なら本文の1行目を見出しにする
+function cliTplDisplayLines(tpl) {
+    const lines = tpl.body.split('\n').map(s => s.trim()).filter(s => s);
+    const name = tpl.name.trim();
+    if (name) return { title: name, preview: lines.join(' '), named: true };
+    return { title: lines[0] || '（空のテンプレ）', preview: lines.slice(1).join(' '), named: false };
+}
+
+// ポップの描画（一覧表示／編集表示の切り替えもここで行う）
 function cliRenderTemplates() {
     cliRenderTemplateSyncState();
     const listEl = document.getElementById('cli-template-list');
+    const footerEl = document.getElementById('cli-template-footer');
+    const editEl = document.getElementById('cli-template-edit');
     if (!listEl) return;
 
-    const templates = cliGetTemplates();
-    listEl.innerHTML = '';
+    const editing = cliTplEditId !== null;
+    listEl.style.display = editing ? 'none' : '';
+    if (footerEl) footerEl.style.display = editing ? 'none' : '';
+    if (editEl) editEl.style.display = editing ? 'flex' : 'none';
 
-    if (templates.length === 0) {
-        listEl.innerHTML = '<div class="cli-template-empty">テンプレがありません。下で登録してください。</div>';
+    const templates = cliGetTemplates();
+    if (editing) {
+        cliTplRenderEditOrder(templates);
         return;
     }
 
-    templates.forEach((tpl, idx) => {
+    listEl.innerHTML = '';
+    if (templates.length === 0) {
+        listEl.innerHTML = '<div class="cli-template-empty">テンプレがありません。「＋ 新規」から登録してください。</div>';
+        return;
+    }
+
+    templates.forEach(tpl => {
         const row = document.createElement('div');
         row.className = 'cli-template-item';
 
+        const { title, preview, named } = cliTplDisplayLines(tpl);
         const insertBtn = document.createElement('button');
         insertBtn.className = 'tmpl-insert';
-        insertBtn.textContent = tpl;
         insertBtn.title = 'クリックで指示パッドに挿入';
-        insertBtn.addEventListener('click', () => cliInsertTemplate(idx));
+        const titleEl = document.createElement('div');
+        titleEl.className = 'tmpl-name' + (named ? '' : ' unnamed');
+        titleEl.textContent = title;
+        const previewEl = document.createElement('div');
+        previewEl.className = 'tmpl-preview';
+        previewEl.textContent = preview;
+        insertBtn.appendChild(titleEl);
+        insertBtn.appendChild(previewEl);
+        insertBtn.addEventListener('click', () => cliInsertTemplate(tpl.id));
 
-        const delBtn = document.createElement('button');
-        delBtn.className = 'tmpl-del';
-        delBtn.textContent = '🗑️';
-        delBtn.title = 'このテンプレを削除';
-        delBtn.addEventListener('click', (e) => {
+        const editBtn = document.createElement('button');
+        editBtn.className = 'tmpl-edit';
+        editBtn.textContent = '✏️';
+        editBtn.title = '内容を見る・編集する';
+        editBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            cliDeleteTemplate(idx);
+            cliTplOpenEdit(tpl.id);
         });
 
         row.appendChild(insertBtn);
-        row.appendChild(delBtn);
+        row.appendChild(editBtn);
         listEl.appendChild(row);
     });
 }
 
+// 編集画面の並び位置と並べ替えボタンの状態
+function cliTplRenderEditOrder(templates) {
+    const orderEl = document.getElementById('cli-tpl-edit-order');
+    if (!orderEl) return;
+    if (cliTplEditId === 'new') { orderEl.style.display = 'none'; return; }
+    orderEl.style.display = '';
+    const idx = templates.findIndex(t => t.id === cliTplEditId);
+    document.getElementById('cli-tpl-edit-pos').textContent =
+        idx < 0 ? '（他の端末で削除されました）' : `${idx + 1} / ${templates.length} 番目`;
+    orderEl.querySelectorAll('button').forEach(btn => {
+        const dir = btn.dataset.move;
+        btn.disabled = cliTplBusy || idx < 0 ||
+            ((dir === 'top' || dir === 'up') && idx === 0) ||
+            (dir === 'down' && idx === templates.length - 1);
+    });
+    const delBtn = document.getElementById('cli-tpl-edit-delete');
+    if (delBtn) delBtn.style.display = '';
+}
+
 // テンプレを指示パッドへ挿入
-function cliInsertTemplate(idx) {
-    const templates = cliGetTemplates();
-    const tpl = templates[idx];
-    if (tpl === undefined) return;
-    cliInsertIntoInstruction(tpl);
+function cliInsertTemplate(id) {
+    const tpl = cliGetTemplates().find(t => t.id === id);
+    if (!tpl) return;
+    cliInsertIntoInstruction(tpl.body);
     cliToggleTemplatePopup(); // 挿入したら閉じる
 }
 
-// 入力欄から新規登録
-async function cliRegisterTemplate() {
-    const input = document.getElementById('cli-template-input');
-    const text = input.value.trim();
-    if (!text) {
-        alert('登録するテンプレ文を入力してください。');
-        return;
+// 編集画面を開く（id='new' で新規。initialBody は新規時の本文の初期値）
+function cliTplOpenEdit(id, initialBody = '') {
+    let name = '', body = initialBody;
+    if (id !== 'new') {
+        const tpl = cliGetTemplates().find(t => t.id === id);
+        if (!tpl) return;
+        name = tpl.name;
+        body = tpl.body;
     }
-    const ok = await cliMutateTemplates(arr => { arr.push(text); });
-    if (ok) input.value = '';
+    cliTplEditId = id;
+    cliTplEditOrig = { name, body };
+    document.getElementById('cli-tpl-edit-name').value = name;
+    document.getElementById('cli-tpl-edit-body').value = body;
+    const delBtn = document.getElementById('cli-tpl-edit-delete');
+    if (delBtn) delBtn.style.display = (id === 'new') ? 'none' : '';
+    cliRenderTemplates();
+    // 本文が入っている時は名前から書き始められるようにする
+    const focusEl = document.getElementById(body ? 'cli-tpl-edit-name' : 'cli-tpl-edit-body');
+    focusEl.focus();
 }
 
-// 指示パッドの現在内容をテンプレ登録
-async function cliRegisterTemplateFromInstruction() {
+// 「＋ 新規」
+function cliTplNew() {
+    cliTplOpenEdit('new');
+}
+
+// 「指示パッドから登録」：指示パッドの内容を本文に入れて編集画面を開く
+function cliTplNewFromInstruction() {
     const text = document.getElementById('cli-instruction-content').value.trim();
     if (!text) {
         alert('指示パッドが空です。');
         return;
     }
-    await cliMutateTemplates(arr => { arr.push(text); });
+    cliTplOpenEdit('new', text);
 }
 
-// テンプレ削除。クラウド側で並びが変わっている可能性があるので、番号ではなく本文で探して消す
-async function cliDeleteTemplate(idx) {
-    const target = cliGetTemplates()[idx];
-    if (target === undefined) return;
-    const preview = target.length > 20 ? target.slice(0, 20) + '…' : target;
-    if (!confirm(`このテンプレを削除しますか？\n\n「${preview}」`)) return;
-    await cliMutateTemplates(arr => {
-        const i = arr.indexOf(target);
+// 未保存の変更があれば確認する。破棄してよければ true
+function cliTplConfirmDiscard() {
+    if (cliTplEditId === null) return true;
+    const name = document.getElementById('cli-tpl-edit-name').value;
+    const body = document.getElementById('cli-tpl-edit-body').value;
+    if (name === cliTplEditOrig.name && body === cliTplEditOrig.body) return true;
+    return confirm('保存していない変更があります。破棄しますか？');
+}
+
+// 編集をやめて一覧へ戻る
+function cliTplCancelEdit() {
+    if (!cliTplConfirmDiscard()) return;
+    cliTplEditId = null;
+    cliRenderTemplates();
+}
+
+// 保存
+async function cliTplSaveEdit() {
+    const name = document.getElementById('cli-tpl-edit-name').value.trim();
+    const body = document.getElementById('cli-tpl-edit-body').value.trim();
+    if (!body) {
+        alert('本文を入力してください。');
+        return;
+    }
+    const id = cliTplEditId;
+    let missing = false;
+    const ok = await cliMutateTemplates(arr => {
+        if (id === 'new') {
+            arr.push({ id: cliTplNewId(), name, body });
+            return;
+        }
+        const tpl = arr.find(t => t.id === id);
+        if (!tpl) { missing = true; return false; }
+        tpl.name = name;
+        tpl.body = body;
+    });
+    if (missing) {
+        alert('このテンプレは他の端末で削除されています。保存したい場合は「キャンセル」で戻り、新規登録してください。');
+        return;
+    }
+    if (ok) {
+        cliTplEditId = null;
+        cliRenderTemplates();
+    }
+}
+
+// 削除（番号ではなくidで探す。他の端末で並びが変わっていても正しく消せる）
+async function cliTplDeleteEdit() {
+    const id = cliTplEditId;
+    const tpl = cliGetTemplates().find(t => t.id === id);
+    if (!tpl) return;
+    const { title } = cliTplDisplayLines(tpl);
+    if (!confirm(`このテンプレを削除しますか？\n\n「${title}」`)) return;
+    const ok = await cliMutateTemplates(arr => {
+        const i = arr.findIndex(t => t.id === id);
         if (i < 0) return false; // 他の端末で既に消されていた
         arr.splice(i, 1);
+    });
+    if (ok) {
+        cliTplEditId = null;
+        cliRenderTemplates();
+    }
+}
+
+// 並べ替え（dir: 'top' / 'up' / 'down'）。入力中の内容はそのまま残る
+async function cliTplMove(dir) {
+    const id = cliTplEditId;
+    if (!id || id === 'new') return;
+    await cliMutateTemplates(arr => {
+        const i = arr.findIndex(t => t.id === id);
+        if (i < 0) return false;
+        const to = dir === 'top' ? 0 : dir === 'up' ? i - 1 : i + 1;
+        if (to < 0 || to >= arr.length || to === i) return false;
+        const [item] = arr.splice(i, 1);
+        arr.splice(to, 0, item);
     });
 }
 

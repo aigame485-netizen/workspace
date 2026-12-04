@@ -897,30 +897,54 @@
             display: flex; align-items: stretch; gap: 5px;
         }
         .cli-template-item .tmpl-insert {
-            flex: 1; text-align: left; background: #2d3748; color: #e2e8f0;
+            flex: 1; min-width: 0; text-align: left; background: #2d3748; color: #e2e8f0;
             border: 1px solid #4a5568; border-radius: 6px; cursor: pointer;
-            padding: 8px 10px; font-size: 0.82rem; line-height: 1.35;
-            white-space: pre-wrap; word-break: break-word;
-            max-height: 4.5em; overflow-y: auto;
+            padding: 6px 10px; line-height: 1.35;
         }
         .cli-template-item .tmpl-insert:hover { background: #3a4658; border-color: #ed8936; }
         .cli-template-item .tmpl-insert:active { transform: scale(0.99); }
-        .cli-template-item .tmpl-del {
-            flex: 0 0 auto; background: #742a2a; color: #fed7d7;
+        /* 名前と本文の抜粋はそれぞれ1行に収め、はみ出しは…で切る */
+        .cli-template-item .tmpl-name,
+        .cli-template-item .tmpl-preview {
+            white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+        }
+        .cli-template-item .tmpl-name { font-weight: bold; font-size: 0.85rem; }
+        .cli-template-item .tmpl-name.unnamed { font-weight: normal; }
+        .cli-template-item .tmpl-preview { color: #a0aec0; font-size: 0.74rem; min-height: 1em; }
+        .cli-template-item .tmpl-edit {
+            flex: 0 0 auto; background: #4a5568; color: #e2e8f0;
             border: none; border-radius: 6px; cursor: pointer;
-            padding: 0 10px; font-size: 0.9rem;
+            padding: 0 12px; font-size: 0.9rem;
         }
-        .cli-template-item .tmpl-del:hover { background: #9b2c2c; }
-        .cli-template-register {
-            border-top: 1px solid #2d3748; padding-top: 8px;
-            display: flex; flex-direction: column; gap: 6px;
+        .cli-template-item .tmpl-edit:hover { background: #5a6578; }
+        /* 編集画面 */
+        .cli-template-edit {
+            flex-direction: column; gap: 6px; min-height: 0;
         }
-        .cli-template-register textarea {
-            width: 100%; box-sizing: border-box; resize: vertical;
+        .cli-template-edit input,
+        .cli-template-edit textarea {
+            width: 100%; box-sizing: border-box;
             background: #2d3748; color: #e2e8f0; border: 1px solid #4a5568;
             border-radius: 6px; padding: 8px; font-size: 0.82rem; line-height: 1.4;
             font-family: inherit;
         }
+        .cli-template-edit input { font-weight: bold; }
+        .cli-template-edit textarea { resize: vertical; min-height: 6em; }
+        .cli-tpl-edit-order {
+            display: flex; align-items: center; gap: 6px;
+            color: #a0aec0; font-size: 0.75rem;
+        }
+        .cli-tpl-edit-order span { flex: 1; }
+        .cli-tpl-edit-order button {
+            background: #4a5568; color: #e2e8f0; border: none; border-radius: 5px;
+            cursor: pointer; padding: 4px 10px; font-size: 0.78rem;
+        }
+        .cli-tpl-edit-order button:disabled { opacity: 0.35; cursor: default; }
+        .cli-template-register-actions .btn-tmpl-delete {
+            flex: 0 0 auto; background: #742a2a; color: #fed7d7; border: none;
+            border-radius: 6px; cursor: pointer; padding: 8px 10px; font-size: 0.78rem;
+        }
+        .cli-template-register-actions .btn-tmpl-delete:hover { background: #9b2c2c; }
         .cli-template-register-actions { display: flex; gap: 6px; }
         .cli-template-register-actions .btn-tmpl-add {
             flex: 1; background: linear-gradient(135deg, #dd6b20, #c05621);
@@ -932,6 +956,7 @@
             border-radius: 6px; cursor: pointer; padding: 8px 10px; font-size: 0.78rem;
         }
         .cli-template-register-actions button:active { transform: scale(0.97); }
+        #cli-template-footer { border-top: 1px solid #2d3748; padding-top: 8px; }
         .cli-copy-toast {
             position: fixed; top: -60px; left: 50%; transform: translateX(-50%);
             background: linear-gradient(135deg, #6b46c1, #553c9a);

@@ -9,7 +9,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
     
     <!-- ?v= はキャッシュバスター。JS/CSSを更新したらこの数字を上げること -->
-    <link rel="stylesheet" href="css/style.css?v=20261201b">
+    <link rel="stylesheet" href="css/style.css?v=20261204a">
 </head>
 <body>
 
@@ -233,11 +233,24 @@
                                 <button class="cli-template-close" onclick="cliToggleTemplatePopup()">✕</button>
                             </div>
                             <div class="cli-template-list" id="cli-template-list"></div>
-                            <div class="cli-template-register">
-                                <textarea id="cli-template-input" autocomplete="off" placeholder="新しいテンプレ文を入力..." rows="2"></textarea>
+                            <div class="cli-template-register-actions" id="cli-template-footer">
+                                <button class="btn-tmpl-add" onclick="cliTplNew()">＋ 新規</button>
+                                <button class="btn-tmpl-fromtext" onclick="cliTplNewFromInstruction()" title="指示パッドの現在の内容を本文にして登録">指示パッドから登録</button>
+                            </div>
+                            <!-- テンプレ編集画面（一覧と切り替えて表示） -->
+                            <div class="cli-template-edit" id="cli-template-edit" style="display:none;">
+                                <input type="text" id="cli-tpl-edit-name" autocomplete="off" placeholder="名前（例：【セリフブレストの依頼】）">
+                                <textarea id="cli-tpl-edit-body" autocomplete="off" placeholder="本文" rows="8"></textarea>
+                                <div class="cli-tpl-edit-order" id="cli-tpl-edit-order">
+                                    <span id="cli-tpl-edit-pos"></span>
+                                    <button data-move="top" onclick="cliTplMove('top')" title="先頭へ">⤒ 先頭</button>
+                                    <button data-move="up" onclick="cliTplMove('up')" title="1つ上へ">↑</button>
+                                    <button data-move="down" onclick="cliTplMove('down')" title="1つ下へ">↓</button>
+                                </div>
                                 <div class="cli-template-register-actions">
-                                    <button class="btn-tmpl-add" onclick="cliRegisterTemplate()">＋ 登録</button>
-                                    <button class="btn-tmpl-fromtext" onclick="cliRegisterTemplateFromInstruction()" title="指示パッドの現在の内容をテンプレ登録">指示内容から</button>
+                                    <button class="btn-tmpl-add" onclick="cliTplSaveEdit()">保存</button>
+                                    <button class="btn-tmpl-fromtext" onclick="cliTplCancelEdit()">キャンセル</button>
+                                    <button class="btn-tmpl-delete" id="cli-tpl-edit-delete" onclick="cliTplDeleteEdit()" title="このテンプレを削除">🗑️ 削除</button>
                                 </div>
                             </div>
                         </div>
@@ -386,6 +399,6 @@
     <script src="js/serifu-check.js?v=20261024"></script>
 
     <!-- CLI Viewer -->
-    <script src="js/cli-viewer.js?v=20261201c"></script>
+    <script src="js/cli-viewer.js?v=20261204a"></script>
 </body>
 </html>
