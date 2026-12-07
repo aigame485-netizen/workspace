@@ -283,8 +283,9 @@
         .CodeMirror-scroll {
             padding: 10px;
         }
-        .CodeMirror-vscrollbar, .CodeMirror-hscrollbar {
-            display: none !important; /* スクロールバーは.CodeMirror自体で制御するか非表示 */
+        /* 本文のスクロールバーはマウス操作の端末だけに出す（スマホ・タブレットでは隠す） */
+        @media not all and (hover: hover) and (pointer: fine) {
+            .CodeMirror-vscrollbar, .CodeMirror-hscrollbar { display: none !important; }
         }
         
         /* カスタムダークテーマ (workspace-dark) — 配色はVSCode Dark Modern準拠 */
