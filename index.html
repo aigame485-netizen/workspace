@@ -9,7 +9,14 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
     
     <!-- ?v= はキャッシュバスター。JS/CSSを更新したらこの数字を上げること -->
-    <link rel="stylesheet" href="css/style.css?v=20261207">
+    <link rel="stylesheet" href="css/style.css?v=20261207b">
+    <script>
+        // Android判定。「PC版サイト」表示ではUAがLinuxになるので、タッチ対応のLinuxもAndroidとみなす
+        if (/Android/i.test(navigator.userAgent) ||
+            (/Linux/i.test(navigator.userAgent) && navigator.maxTouchPoints > 0)) {
+            document.documentElement.classList.add('is-android');
+        }
+    </script>
 </head>
 <body>
 

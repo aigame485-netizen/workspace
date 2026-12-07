@@ -287,6 +287,8 @@
         @media not all and (hover: hover) and (pointer: fine) {
             .CodeMirror-vscrollbar, .CodeMirror-hscrollbar { display: none !important; }
         }
+        /* Androidはマウスをつないでいても隠す（is-android は index.html の head で付与） */
+        .is-android .CodeMirror-vscrollbar, .is-android .CodeMirror-hscrollbar { display: none !important; }
         
         /* カスタムダークテーマ (workspace-dark) — 配色はVSCode Dark Modern準拠 */
         .cm-s-workspace-dark.CodeMirror { color: var(--editor-fg); background-color: var(--editor-bg); }
