@@ -2542,8 +2542,19 @@ async function cliDiscardDraftAndRefresh() {
 // =========================================
 
 /**
+ * 演出・メモ部分を除いた本文の文字数を数える
+ * 除外対象: <!-- --> コメント（複数行可）と【】（閉じ忘れ対策で1行内のみ）
+ */
+function cliCountBodyChars(text) {
+    return text
+        .replace(/<!--[\s\S]*?-->/g, '')
+        .replace(/【[^】\n]*】/g, '')
+        .length;
+}
+
+/**
  * 文字数バッジを更新する
- * エディタの内容から文字数を計算し、バッジに表示する
+ * エディタの内容から本文の文字数（演出・メモ除く）を計算し、バッジに表示する
  */
 function cliUpdateCharCount() {
     const badge = document.getElementById('cli-charcount-badge');
@@ -2555,7 +2566,7 @@ function cliUpdateCharCount() {
     }
 
     const text = cliEditorInstance.getValue();
-    const charCount = text.length;
+    const charCount = cliCountBodyChars(text);
 
     // 読みやすい形式に変換（1000以上はK表記）
     let displayText;
@@ -2567,7 +2578,7 @@ function cliUpdateCharCount() {
 
     // 範囲選択中は選択文字数を先頭に表示
     if (cliEditorInstance.somethingSelected()) {
-        displayText = '選択 ' + cliEditorInstance.getSelection().length.toLocaleString() + ' / ' + displayText;
+        displayText = '選択 ' + cliCountBodyChars(cliEditorInstance.getSelection()).toLocaleString() + ' / ' + displayText;
     }
 
     badge.textContent = displayText;
@@ -2583,8 +2594,8 @@ function cliShowCharCountDetail() {
     const text = cliEditorInstance.getValue();
     const lines = cliEditorInstance.lineCount();
     const totalChars = text.length;
-    // 空白・改行を除いた文字数
-    const noSpaceChars = text.replace(/[\s\n\r\t　]/g, '').length;
+    // 【】と<!-- -->を除いた本文の文字数
+    const bodyChars = cliCountBodyChars(text);
 
     // 既存のトーストを削除
     const existing = document.querySelector('.cli-charcount-toast');
@@ -2594,8 +2605,8 @@ function cliShowCharCountDetail() {
     toast.className = 'cli-charcount-toast';
     toast.innerHTML = `
         <span class="charcount-label">行数</span> <span class="charcount-value">${lines.toLocaleString()}</span>　
-        <span class="charcount-label">文字数</span> <span class="charcount-value">${totalChars.toLocaleString()}</span>　
-        <span class="charcount-label">空白除</span> <span class="charcount-value">${noSpaceChars.toLocaleString()}</span>
+        <span class="charcount-label">本文</span> <span class="charcount-value">${bodyChars.toLocaleString()}</span>　
+        <span class="charcount-label">全体</span> <span class="charcount-value">${totalChars.toLocaleString()}</span>
     `;
     document.body.appendChild(toast);
 
